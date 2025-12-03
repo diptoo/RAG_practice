@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+.venv/
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Environment Variables
+.env
+
+# Streamlit
+.streamlit/secrets.toml
+
+# Project specific logs and temp files
+debug_log*.txt
+retrieval_log*.txt
+ocr_*.txt
+test_result.txt
+search_results.txt
+text_lengths.txt
+verification_log.txt
+*_log.txt
+*_log_*.txt
+english_log.txt
+pdf_content*.txt
+bb_content.txt
+
+# Local tools/binaries
+poppler/
+poppler.zip
+tessdata/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
