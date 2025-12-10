@@ -64,7 +64,7 @@ def init_session_state():
 
 @st.cache_resource
 def initialize_rag():
-    """Initialize the RAG system (cached)"""
+    """Initialize the RAG system with Parent Document Retrieval (cached)"""
     try:
         # Initialize components
         llm = Config.get_llm()
@@ -82,13 +82,22 @@ def initialize_rag():
         documents = doc_processor.load_from_pdf_dir(data_dir)
         
         if not documents:
-            return None, 0
+            return None, 0, 0
 
-        # Split documents
-        chunks = doc_processor.split_documents(documents)
+        # Use Parent Document Retrieval (Small-to-Big strategy)
+        # This handles parent/child splitting internally:
+        # - Parent chunks: ~2000 tokens (for context)
+        # - Child chunks: ~400 tokens (for search)
+        vector_store.create_parent_document_vectorstore(documents)
         
-        # Create vector store
-        vector_store.create_vectorstore(chunks)
+        # Get stats for display
+        if vector_store.parent_store:
+            stats = vector_store.parent_store.get_stats()
+            num_parent_chunks = stats["num_parent_chunks"]
+            num_child_chunks = stats["num_child_chunks"]
+        else:
+            num_parent_chunks = 0
+            num_child_chunks = 0
         
         # Build graph
         graph_builder = GraphBuilder(
@@ -97,10 +106,12 @@ def initialize_rag():
         )
         graph_builder.build()
         
-        return graph_builder, len(chunks)
+        return graph_builder, num_parent_chunks, num_child_chunks
     except Exception as e:
         st.error(f"Failed to initialize: {str(e)}")
-        return None, 0
+        import traceback
+        traceback.print_exc()
+        return None, 0, 0
 
 def main():
     """Main application"""
@@ -117,21 +128,23 @@ def main():
             with st.spinner("Reloading documents..."):
                 # Clear cache to force reload
                 st.cache_resource.clear()
-                rag_system, num_chunks = initialize_rag()
+                rag_system, num_parent, num_child = initialize_rag()
                 if rag_system:
                     st.session_state.rag_system = rag_system
                     st.session_state.initialized = True
-                    st.success(f"✅ System Online\n\nLoaded {num_chunks} chunks")
+                    st.success(f"✅ System Online\n\n📦 {num_parent} parent chunks\n🔍 {num_child} child chunks indexed")
                 else:
                     st.warning("No documents found in 'data' folder or processing failed.")
         
         # Auto-initialize on first run if not initialized
         if not st.session_state.initialized and st.session_state.rag_system is None:
-             with st.spinner("Initializing system..."):
-                rag_system, num_chunks = initialize_rag()
+             with st.spinner("Initializing system with Parent Document Retrieval..."):
+                rag_system, num_parent, num_child = initialize_rag()
                 if rag_system:
                     st.session_state.rag_system = rag_system
                     st.session_state.initialized = True
+                    st.session_state.num_parent_chunks = num_parent
+                    st.session_state.num_child_chunks = num_child
                     st.rerun() # Rerun to update UI state
         
         if st.session_state.initialized:

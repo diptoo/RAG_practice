@@ -20,7 +20,6 @@ pip-delete-this-directory.txt
 debug_log*.txt
 retrieval_log*.txt
 ocr_*.txt
-test_result.txt
 search_results.txt
 text_lengths.txt
 verification_log.txt
@@ -29,6 +28,9 @@ verification_log.txt
 english_log.txt
 pdf_content*.txt
 bb_content.txt
+
+# Data folder (contains PDFs)
+data/
 
 # Local tools/binaries
 poppler/

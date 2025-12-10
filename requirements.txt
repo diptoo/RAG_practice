@@ -15,3 +15,5 @@ pytesseract
 pdf2image
 pillow
 sentence-transformers
+rank_bm25
+pdfplumber

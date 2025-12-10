@@ -62,7 +62,7 @@ def test_query():
     rag_nodes = RAGNodes(retriever=vector_store.get_retriever(), llm=llm)
     
     # 4. Run Query
-    query = "can you calculate interest rate if i close my 6 years tenure after 2 years? janata bank kotipoti deposit scheme"
+    query = "জনতা ব্যাংক কোটিপতি ডিপোজিট স্কিমের সারাংশ"
     print(f"\nQuery: {query}")
     
     state = RAGState(question=query)

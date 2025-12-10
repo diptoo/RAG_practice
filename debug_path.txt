@@ -1,0 +1,1 @@
+['E:\\thesis\\RAG_practise_Copytest', 'C:\\Users\\Prodipta\\anaconda3\\python313.zip', 'C:\\Users\\Prodipta\\anaconda3\\DLLs', 'C:\\Users\\Prodipta\\anaconda3\\Lib', 'C:\\Users\\Prodipta\\anaconda3', 'E:\\thesis\\RAG_practise_Copytest\\.venv', 'E:\\thesis\\RAG_practise_Copytest\\.venv\\Lib\\site-packages']

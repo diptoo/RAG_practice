@@ -9,7 +9,7 @@ if exist "%~dp0.venv\Scripts\activate.bat" (
     echo Activating virtual environment...
     call "%~dp0.venv\Scripts\activate.bat"
 ) else (
-    echo Virtual environment not found. Please run: python -m venv .venv
+    echo Virtual environment not found. Please run: py -m venv .venv
     pause
     exit /b 1
 )

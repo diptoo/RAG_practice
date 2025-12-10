@@ -3,9 +3,30 @@
 from typing import List, Union
 from pathlib import Path
 import os
+
 try:
     import pytesseract
     from pdf2image import convert_from_path
+    
+    # Add local poppler to PATH
+    # Assuming this file is in src/document_ingestion/
+    # Project root is ../../
+    project_root = Path(__file__).parent.parent.parent
+    poppler_path = project_root / "poppler" / "poppler-24.08.0" / "Library" / "bin"
+    if poppler_path.exists():
+        os.environ["PATH"] += os.pathsep + str(poppler_path)
+
+    # Add Tesseract to PATH and set tesseract_cmd
+    tesseract_path = Path(r"C:\Program Files\Tesseract-OCR")
+    if tesseract_path.exists():
+        os.environ["PATH"] += os.pathsep + str(tesseract_path)
+        pytesseract.pytesseract.tesseract_cmd = str(tesseract_path / "tesseract.exe")
+        
+    # Set TESSDATA_PREFIX to use project's tessdata
+    tessdata_path = project_root / "tessdata"
+    if tessdata_path.exists():
+        os.environ["TESSDATA_PREFIX"] = str(tessdata_path)
+
     HAS_OCR = True
 except ImportError:
     HAS_OCR = False
@@ -56,7 +77,7 @@ class DocumentProcessor:
 
     def load_from_pdf(self, file_path: Union[str, Path]) -> List[Document]:
         """
-        Load document(s) from a PDF file with OCR fallback
+        Load document(s) from a PDF file with OCR fallback and subject injection.
         """
         file_path = str(file_path)
         docs = []
@@ -99,7 +120,7 @@ class DocumentProcessor:
                     # Simple cleaning: replace multiple newlines with single newline
                     doc.page_content = doc.page_content.replace('\r\n', '\n').replace('\n\n\n', '\n\n')
                     docs.append(doc)
-                return docs
+                return self._apply_subject_injection(docs, file_path)
         except Exception as e:
             print(f"Standard PDF load failed for {file_path}: {e}")
 
@@ -108,7 +129,7 @@ class DocumentProcessor:
             print(f"OCR required for {file_path} but dependencies missing. Returning empty/garbage.")
             # If we have standard docs (even if garbage), return them as fallback
             if 'standard_docs' in locals() and standard_docs:
-                 return standard_docs
+                 return self._apply_subject_injection(standard_docs, file_path)
             return []
 
         print(f"Falling back to OCR for {file_path}")
@@ -117,19 +138,21 @@ class DocumentProcessor:
             # We assume user has poppler installed as per requirements for pdf2image
             images = convert_from_path(file_path)
             
-            ocr_text = ""
             for i, image in enumerate(images):
                 # Use 'ben+eng' for mixed language support
                 # Assuming tesseract is in PATH or configured
-                text = pytesseract.image_to_string(image, lang='ben+eng')
-                ocr_text += text + "\n\n"
+                try:
+                    text = pytesseract.image_to_string(image, lang='ben+eng')
+                    doc = Document(
+                        page_content=text,
+                        metadata={"source": file_path, "page": i, "type": "ocr"}
+                    )
+                    docs.append(doc)
+                except Exception as tesseract_err:
+                    print(f"Tesseract error on page {i}: {tesseract_err}")
+                    raise tesseract_err
             
-            doc = Document(
-                page_content=ocr_text,
-                metadata={"source": file_path, "type": "ocr"}
-            )
-            docs.append(doc)
-            return docs
+            return self._apply_subject_injection(docs, file_path)
             
         except Exception as e:
             print(f"OCR failed for {file_path}: {e}")
@@ -137,9 +160,34 @@ class DocumentProcessor:
             # so we at least have something (even if garbage) rather than crashing the vector store
             if 'standard_docs' in locals() and standard_docs:
                  print(f"Returning standard extracted text for {file_path} despite quality issues.")
-                 return standard_docs
+                 return self._apply_subject_injection(standard_docs, file_path)
             
         return docs
+    
+    def _apply_subject_injection(self, docs: List[Document], file_path: str) -> List[Document]:
+        """
+        Apply subject injection to documents if enabled.
+        
+        Args:
+            docs: List of Document objects
+            file_path: Source file path for logging
+            
+        Returns:
+            Documents with subject prepended (if enabled and subject found)
+        """
+        from src.config.config import Config
+        
+        if not Config.SUBJECT_INJECTION_ENABLED or not docs:
+            return docs
+        
+        try:
+            from src.document_ingestion.subject_extractor import extract_and_inject_subject
+            
+            print(f"Extracting subject from {Path(file_path).name}...")
+            return extract_and_inject_subject(docs)
+        except Exception as e:
+            print(f"Subject injection failed for {file_path}: {e}")
+            return docs
     
     def load_documents(self, sources: List[str]) -> List[Document]:
         """
@@ -196,3 +244,108 @@ class DocumentProcessor:
         """
         docs = self.load_documents(urls)
         return self.split_documents(docs)
+    
+    def load_documents_from_files(self, file_paths: List[str]) -> List[Document]:
+        """
+        Load documents from a list of file paths.
+        
+        Args:
+            file_paths: List of paths to PDF or TXT files
+            
+        Returns:
+            List of loaded documents
+        """
+        docs = []
+        for path in file_paths:
+            path = Path(path)
+            if path.suffix.lower() == ".pdf":
+                docs.extend(self.load_from_pdf(path))
+            elif path.suffix.lower() == ".txt":
+                docs.extend(self.load_from_txt(path))
+        return docs
+    
+    def load_with_tables(
+        self, 
+        sources: List[str],
+        extract_tables: bool = True,
+        generate_table_summaries: bool = True,
+        llm=None
+    ) -> tuple[List[Document], List[Document]]:
+        """
+        Load documents with specialized table extraction.
+        
+        Tables are:
+        - Kept intact (not chunked)
+        - Summarized by LLM for embedding
+        - Stored as Markdown in metadata for LLM context
+        
+        Args:
+            sources: List of file paths or URLs
+            extract_tables: Whether to extract tables from PDFs
+            generate_table_summaries: Generate LLM summaries for tables
+            llm: LLM for summary generation (uses Config.get_llm() if None)
+            
+        Returns:
+            Tuple of (text_documents, table_documents)
+        """
+        from src.config.config import Config
+        
+        text_docs = []
+        table_docs = []
+        
+        # Check if table parsing is enabled
+        if not Config.TABLE_PARSING_ENABLED:
+            extract_tables = False
+        
+        for src in sources:
+            path = Path(src)
+            
+            if path.suffix.lower() == ".pdf" and extract_tables:
+                # Extract tables from PDF
+                try:
+                    from src.document_ingestion.table_parser import TableParser
+                    
+                    parser = TableParser(llm=llm)
+                    tables = parser.extract_tables_from_pdf(
+                        str(path),
+                        generate_summaries=generate_table_summaries
+                    )
+                    table_docs.extend(parser.tables_to_documents(tables))
+                except Exception as e:
+                    print(f"Warning: Table extraction failed for {path}: {e}")
+                
+                # Also load text content
+                text_docs.extend(self.load_from_pdf(path))
+                
+            elif path.is_dir():
+                # Process all PDFs in directory
+                for pdf_path in path.glob("*.pdf"):
+                    if extract_tables:
+                        try:
+                            from src.document_ingestion.table_parser import TableParser
+                            
+                            parser = TableParser(llm=llm)
+                            tables = parser.extract_tables_from_pdf(
+                                str(pdf_path),
+                                generate_summaries=generate_table_summaries
+                            )
+                            table_docs.extend(parser.tables_to_documents(tables))
+                        except Exception as e:
+                            print(f"Warning: Table extraction failed for {pdf_path}: {e}")
+                    
+                    text_docs.extend(self.load_from_pdf(pdf_path))
+                
+                # Also load txt files
+                for txt_path in path.glob("*.txt"):
+                    text_docs.extend(self.load_from_txt(txt_path))
+            
+            elif src.startswith("http"):
+                text_docs.extend(self.load_from_url(src))
+            
+            elif path.suffix.lower() == ".txt":
+                text_docs.extend(self.load_from_txt(path))
+            
+            else:
+                text_docs.extend(self.load_documents([src]))
+        
+        return text_docs, table_docs
